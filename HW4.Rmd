@@ -1,0 +1,241 @@
+---
+title: "STAT 184 Homework 4"
+author: "Dhiren Oswal"
+date: "December 6, 2026"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+```
+
+## Packages
+
+```{r packages}
+library(caret)
+library(rpart)
+library(rpart.plot)
+library(randomForest)
+```
+
+# Question 1: Decision tree
+
+## 1(a)
+
+```{r q1a}
+flowers <- datasets::iris
+head(flowers)
+dim(flowers)
+table(flowers$Species)
+```
+
+## 1(b)
+
+```{r q1b}
+set.seed(1400)
+train_rows <- createDataPartition(
+  flowers$Species, p = 0.80, list = FALSE
+)
+train_data <- flowers[train_rows, ]
+test_data <- flowers[-train_rows, ]
+data.frame(training_rows = nrow(train_data),
+           test_rows = nrow(test_data))
+table(train_data$Species)
+table(test_data$Species)
+```
+
+## 1(c)
+
+```{r q1c}
+control <- trainControl(method = "none")
+set.seed(1401)
+tree_fit <- train(
+  Species ~ ., data = train_data,
+  method = "rpart",
+  trControl = control,
+  tuneGrid = data.frame(cp = 0.01)
+)
+tree_fit
+rpart.plot(tree_fit$finalModel, extra = 0)
+```
+
+## 1(d)
+
+```{r q1d}
+tree_pred <- predict(tree_fit, newdata = test_data)
+tree_results <- data.frame(
+  observed = test_data$Species,
+  predicted = tree_pred
+)
+head(tree_results)
+length(tree_pred)
+```
+
+## 1(e)
+
+```{r q1e}
+tree_cm <- confusionMatrix(
+  data = tree_pred,
+  reference = test_data$Species
+)
+tree_cm$table
+```
+
+## 1(f)
+
+```{r q1f-values, include=FALSE}
+tree_frame <- tree_fit$finalModel$frame
+first_var <- as.character(tree_frame$var[1])
+first_cut <- tree_fit$finalModel$splits[1, "index"]
+leaf_rows <- tree_frame[tree_frame$var == "<leaf>", ]
+species_names <- levels(train_data$Species)
+leaf_species <- species_names[leaf_rows$yval[1]]
+```
+
+The first split uses **`r first_var`** with a cutoff of **`r first_cut`**, which the diagram rounds to `r signif(first_cut, 2)`. One terminal node in the diagram predicts **`r leaf_species`**.
+
+# Question 2: Random forest
+
+## 2(a)
+
+```{r q2a}
+set.seed(1402)
+forest_25 <- train(
+  Species ~ ., data = train_data, method = "rf",
+  trControl = control, tuneGrid = data.frame(mtry = 2),
+  ntree = 25, importance = TRUE
+)
+set.seed(1402)
+forest_100 <- train(
+  Species ~ ., data = train_data, method = "rf",
+  trControl = control, tuneGrid = data.frame(mtry = 2),
+  ntree = 100, importance = TRUE
+)
+set.seed(1402)
+forest_500 <- train(
+  Species ~ ., data = train_data, method = "rf",
+  trControl = control, tuneGrid = data.frame(mtry = 2),
+  ntree = 500, importance = TRUE
+)
+forest_500
+```
+
+## 2(b)
+
+```{r q2b}
+forest_comparison <- data.frame(
+  trees = c(25, 100, 500),
+  oob_error = c(
+    forest_25$finalModel$err.rate[25, "OOB"],
+    forest_100$finalModel$err.rate[100, "OOB"],
+    forest_500$finalModel$err.rate[500, "OOB"]
+  )
+)
+ggplot(forest_comparison, aes(trees, oob_error)) +
+  geom_line() + geom_point(size = 3) +
+  scale_x_continuous(breaks = c(25, 100, 500)) +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(x = "Number of trees", y = "OOB error (proportion)",
+       title = "Three random forests: same data and mtry") +
+  theme_bw()
+```
+
+## 2(c)
+
+```{r q2c-values, include=FALSE}
+oob_three <- round(forest_comparison$oob_error, 4)
+lowest_trees <- forest_comparison$trees[oob_three == min(oob_three)]
+
+if (length(lowest_trees) == 1) {
+  lowest_text <- paste0("The ", lowest_trees,
+                        "-tree forest has the lowest plotted OOB error (",
+                        min(oob_three), ").")
+} else {
+  lowest_text <- paste0("The ", paste(lowest_trees, collapse = " and "),
+                        "-tree forests tie for the lowest plotted OOB error (",
+                        min(oob_three), ").")
+}
+
+if (oob_three[2] < oob_three[1] & oob_three[3] < oob_three[2]) {
+  trend_text <- "Yes, the error decreases each time the number of trees increases."
+} else if (oob_three[2] > oob_three[1] | oob_three[3] > oob_three[2]) {
+  trend_text <- "No, it does not decrease each time; the error goes up at least once, so adding trees changes it very little."
+} else {
+  trend_text <- "No, it does not decrease each time; the error stays the same at least once, so adding trees changes it very little."
+}
+```
+
+`r lowest_text` The OOB errors for 25, 100, and 500 trees are `r oob_three[1]`, `r oob_three[2]`, and `r oob_three[3]`. `r trend_text`
+
+## 2(d)
+
+```{r q2d}
+oob_curve <- data.frame(
+  trees = 1:500,
+  oob_error = forest_500$finalModel$err.rate[, "OOB"]
+)
+ggplot(oob_curve, aes(trees, oob_error)) +
+  geom_line() +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(x = "Number of trees used so far",
+       y = "OOB error (proportion)",
+       title = "OOB error as the 500-tree forest grows") +
+  theme_bw()
+```
+
+```{r q2d-values, include=FALSE}
+oob_values <- oob_curve$oob_error
+first_low <- round(min(oob_values[1:100], na.rm = TRUE), 3)
+first_high <- round(max(oob_values[1:100], na.rm = TRUE), 3)
+later_low <- min(oob_values[101:500], na.rm = TRUE)
+later_high <- max(oob_values[101:500], na.rm = TRUE)
+
+outside_band <- which(is.na(oob_values) |
+                        oob_values < later_low |
+                        oob_values > later_high)
+if (length(outside_band) == 0) {
+  settle_start <- 1
+} else {
+  settle_start <- max(outside_band) + 1
+}
+
+if (later_high - later_low <= 0.03) {
+  settle_text <- paste0("Yes, it settles into a similar error range from about tree ",
+                        settle_start, " onward (roughly trees ", settle_start,
+                        " to 500).")
+} else {
+  settle_text <- "No, it does not clearly settle into one similar error range."
+}
+```
+
+During the first 100 trees, the OOB error moves between about `r first_low` and `r first_high`. After tree 100, it stays between about `r round(later_low, 3)` and `r round(later_high, 3)`. `r settle_text`
+
+## 2(e)
+
+```{r q2e}
+forest_importance <- varImp(forest_500)
+plot(forest_importance)
+```
+
+```{r q2e-values, include=FALSE}
+importance_scores <- forest_importance$importance
+top_score <- c()
+for (i in 1:nrow(importance_scores)) {
+  top_score[i] <- max(unlist(importance_scores[i, ]))
+}
+names(top_score) <- rownames(importance_scores)
+top_score <- sort(top_score, decreasing = TRUE)
+```
+
+The largest displayed scores are for **`r names(top_score)[1]`** and **`r names(top_score)[2]`**, with top scores of about `r round(top_score[1], 1)` and `r round(top_score[2], 1)`. `r names(top_score)[3]` and `r names(top_score)[4]` have smaller scores.
+
+## 2(f)
+
+```{r q2f}
+forest_pred <- predict(forest_500, newdata = test_data)
+length(forest_pred)
+forest_cm <- confusionMatrix(
+  data = forest_pred, reference = test_data$Species
+)
+forest_cm$table
+```
