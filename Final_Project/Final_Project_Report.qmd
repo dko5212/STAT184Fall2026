@@ -1,0 +1,238 @@
+---
+title: "Renewable Energy, Wealth, and CO2 Emissions per Person Across Countries (2022)"
+author: "Dhiren Oswal (dko5212)"
+format:
+  pdf:
+    toc: false
+    number-sections: false
+execute:
+  echo: false
+  message: false
+  warning: false
+---
+
+```{r}
+#| label: setup
+library(readr)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+library(knitr)
+
+co2_file    <- "data/owid-co2-data.csv"
+energy_file <- "data/owid-energy-data.csv"
+study_year  <- 2022
+```
+
+## Question
+
+**Across countries in 2022, do countries that get a larger share of their primary energy from renewable sources emit less CO2 per person, after accounting for how wealthy they are?**
+
+This matters because expanding renewable energy is a main strategy for cutting emissions, but richer countries both use more energy and can afford more renewables, so a simple comparison could be misleading. The outcome is CO2 emissions per person (tonnes), the main predictor is the renewable share of primary energy (%), and GDP per person is included as a control. The population is countries of the world in the calendar year 2022.
+
+## Data
+
+```{r}
+#| label: import
+co2_raw    <- read_csv(co2_file, show_col_types = FALSE)
+energy_raw <- read_csv(energy_file, show_col_types = FALSE)
+```
+
+Two real datasets were used (both accessed 17 December 2026; raw files are in the `data/` folder with their codebooks):
+
+1. **Data on CO2 and Greenhouse Gas Emissions**, published by Our World in Data (OWID), <https://github.com/owid/co2-data> (file `owid-co2-data.csv`, legacy release last updated 10 November 2026). It covers `r min(co2_raw$year)`–`r max(co2_raw$year)` and has `r nrow(co2_raw)` rows and `r ncol(co2_raw)` columns. CO2 figures come from the Global Carbon Budget (2026), and GDP from the Maddison Project Database 2023 (Bolt and van Zanden).
+2. **Data on Energy**, published by Our World in Data, <https://github.com/owid/energy-data> (file `owid-energy-data.csv`, legacy release last updated 27 April 2026). It covers `r min(energy_raw$year)`–`r max(energy_raw$year)` and has `r nrow(energy_raw)` rows and `r ncol(energy_raw)` columns. Energy-mix figures come from the Energy Institute *Statistical Review of World Energy* (2025).
+
+In both files **one row is one country (or region) in one year**. Table 1 lists the variables used.
+
+```{r}
+#| label: tbl-vars
+#| tbl-cap: "Variables used in the analysis (units from the OWID codebooks)."
+#| tbl-pos: "H"
+var_table <- data.frame(
+  Variable = c("iso_code", "year", "co2_per_capita", "gdp", "population",
+               "renewables_share_energy"),
+  Dataset  = c("both", "both", "CO2", "CO2", "CO2", "Energy"),
+  Type     = c(class(co2_raw$iso_code), class(co2_raw$year),
+               class(co2_raw$co2_per_capita), class(co2_raw$gdp),
+               class(co2_raw$population),
+               class(energy_raw$renewables_share_energy)),
+  Unit     = c("ISO 3-letter country code", "calendar year",
+               "tonnes CO2 per person", "international-$ (2011 prices)",
+               "people", "% of primary energy (substitution method)")
+)
+kable(var_table, format = "latex", booktabs = TRUE, linesep = "")
+```
+
+## Cleaning and joining
+
+```{r}
+#| label: clean
+co2_countries    <- co2_raw    |> filter(!is.na(iso_code))
+energy_countries <- energy_raw |> filter(!is.na(iso_code))
+
+dup_co2    <- sum(duplicated(co2_countries[, c("iso_code", "year")]))
+dup_energy <- sum(duplicated(energy_countries[, c("iso_code", "year")]))
+
+co2_year <- co2_countries |>
+  filter(year == study_year) |>
+  select(iso_code, country, year, population, gdp, co2_per_capita)
+
+energy_year <- energy_countries |>
+  filter(year == study_year) |>
+  select(iso_code, year, country_energy = country, renewables_share_energy)
+
+joined <- inner_join(co2_year, energy_year, by = c("iso_code", "year"))
+
+name_mismatch <- sum(joined$country != joined$country_energy)
+
+n_missing_renew <- sum(is.na(joined$renewables_share_energy))
+n_missing_gdp   <- sum(is.na(joined$gdp))
+
+analysis <- joined |>
+  filter(!is.na(co2_per_capita), !is.na(renewables_share_energy),
+         !is.na(gdp), !is.na(population)) |>
+  mutate(gdp_per_capita = gdp / population) |>
+  select(iso_code, country, co2_per_capita, renewables_share_energy,
+         gdp_per_capita)
+```
+
+Rows for regional aggregates such as "World" or "High-income countries" have no ISO code, so they were removed to keep only countries. No repeated country-year records were found (`r dup_co2` in the CO2 file, `r dup_energy` in the energy file). Because GDP in the CO2 file ends in `r study_year`, the analysis uses `r study_year`. The two files were combined with `inner_join()` on the key variables `iso_code` and `year`; after joining, the country names from the two files agreed in every row (`r name_mismatch` mismatches). Of the `r nrow(joined)` joined countries, `r n_missing_renew` had no renewable share (the Energy Institute only reports detailed energy mixes for larger energy users) and `r n_missing_gdp` had no GDP, so the analysis keeps the `r nrow(analysis)` countries with complete data. GDP per person was computed as `gdp / population`. Table 2 shows the record counts at each step.
+
+```{r}
+#| label: tbl-counts
+#| tbl-cap: "Record counts at each cleaning step."
+#| tbl-pos: "H"
+counts <- data.frame(
+  Step = c("CO2 file, all rows", "Energy file, all rows",
+           "CO2 file, countries only", "Energy file, countries only",
+           paste("CO2 file, countries in", study_year),
+           paste("Energy file, countries in", study_year),
+           "After inner join on iso_code + year",
+           "Complete cases (analysis data)"),
+  Rows = c(nrow(co2_raw), nrow(energy_raw), nrow(co2_countries),
+           nrow(energy_countries), nrow(co2_year), nrow(energy_year),
+           nrow(joined), nrow(analysis))
+)
+kable(counts, format = "latex", booktabs = TRUE, linesep = "")
+```
+
+```{r}
+#| label: unusual
+top_co2 <- analysis |> arrange(desc(co2_per_capita)) |> slice(1:3)
+```
+
+The largest values are `r top_co2$country[1]` (`r round(top_co2$co2_per_capita[1], 1)` t), `r top_co2$country[2]` (`r round(top_co2$co2_per_capita[2], 1)` t) and `r top_co2$country[3]` (`r round(top_co2$co2_per_capita[3], 1)` t). These are oil- and gas-producing countries, so the values are plausible rather than errors and were kept.
+
+## Exploring the data
+
+```{r}
+#| label: fig-eda
+#| fig-cap: "(a) CO2 per person is right-skewed. (b) CO2 per person (log scale) against the renewable share. (c) CO2 per person (log scale) against GDP per person (log scale). Each point is one country in 2022."
+#| fig-width: 9
+#| fig-height: 3.2
+#| fig-pos: "H"
+p_hist <- ggplot(analysis, aes(x = co2_per_capita)) +
+  geom_histogram(bins = 20, fill = "grey60", colour = "white") +
+  labs(title = "(a)", x = "CO2 per person (tonnes)", y = "Countries")
+
+p_renew <- ggplot(analysis, aes(x = renewables_share_energy, y = co2_per_capita)) +
+  geom_point(alpha = 0.7) +
+  geom_smooth(method = "lm", se = FALSE, colour = "steelblue") +
+  scale_y_log10() +
+  labs(title = "(b)", x = "Renewable share (%)",
+       y = "CO2 per person (t, log scale)")
+
+p_gdp <- ggplot(analysis, aes(x = gdp_per_capita, y = co2_per_capita)) +
+  geom_point(alpha = 0.7) +
+  geom_smooth(method = "lm", se = FALSE, colour = "steelblue") +
+  scale_x_log10(labels = scales::label_dollar(accuracy = 1)) +
+  scale_y_log10() +
+  labs(title = "(c)", x = "GDP per person (int-$, log scale)",
+       y = "CO2 per person (t, log scale)")
+
+p_hist + p_renew + p_gdp
+```
+
+```{r}
+#| label: eda-numbers
+med_co2   <- median(analysis$co2_per_capita)
+med_renew <- median(analysis$renewables_share_energy)
+cor_renew <- cor(analysis$renewables_share_energy, log10(analysis$co2_per_capita))
+cor_gdp   <- cor(log10(analysis$gdp_per_capita), log10(analysis$co2_per_capita))
+cor_x     <- cor(analysis$renewables_share_energy, log10(analysis$gdp_per_capita))
+```
+
+The median country emits `r round(med_co2, 1)` tonnes of CO2 per person and gets `r round(med_renew, 1)`% of its primary energy from renewables. Figure 1(a) shows that CO2 per person is strongly right-skewed, so it is modelled on a log scale. In Figure 1(b), countries with a higher renewable share tend to emit less, but the pattern is weak (correlation with log CO2 = `r round(cor_renew, 2)`). Figure 1(c) shows a much stronger link with wealth (correlation of log GDP and log CO2 = `r round(cor_gdp, 2)`). Because wealth is so strongly tied to emissions, and it is also slightly related to the renewable share (correlation `r round(cor_x, 2)`), the model must control for GDP per person before judging the effect of renewables.
+
+## Model
+
+```{r}
+#| label: model
+model <- lm(log10(co2_per_capita) ~ renewables_share_energy + log10(gdp_per_capita),
+            data = analysis)
+model_sum <- summary(model)
+coefs     <- coef(model_sum)
+ci        <- confint(model)
+
+b_renew      <- coefs["renewables_share_energy", "Estimate"]
+pct_10       <- (10^(10 * b_renew) - 1) * 100
+pct_10_ci    <- (10^(10 * ci["renewables_share_energy", ]) - 1) * 100
+
+b_gdp        <- coefs["log10(gdp_per_capita)", "Estimate"]
+pct_gdp_dbl  <- (2^b_gdp - 1) * 100
+
+```
+
+A multiple linear regression was fitted with **outcome** log10(CO2 per person) and **predictors** the renewable share (%) and log10(GDP per person). A linear model is a simple choice that directly answers the question: the coefficient on the renewable share estimates how emissions differ between countries with different renewable shares at the same level of wealth. Logs were used because both CO2 and GDP per person are right-skewed and Figure 1(c) is close to linear on log scales.
+
+```{r}
+#| label: tbl-model
+#| tbl-cap: "Linear regression of log10(CO2 per person) on renewable share and log10(GDP per person)."
+#| tbl-pos: "H"
+model_table <- data.frame(
+  Term       = c("Intercept", "Renewable share (%)", "log10(GDP per person)"),
+  Estimate   = round(coefs[, "Estimate"], 4),
+  `Std. Error` = round(coefs[, "Std. Error"], 4),
+  `t value`  = round(coefs[, "t value"], 2),
+  `p value`  = format.pval(coefs[, "Pr(>|t|)"], digits = 2, eps = 0.001),
+  check.names = FALSE, row.names = NULL
+)
+kable(model_table, format = "latex", booktabs = TRUE, linesep = "")
+```
+
+```{r}
+#| label: fig-check
+#| fig-cap: "Model checks: (a) residuals against fitted values, (b) normal Q-Q plot of residuals."
+#| fig-width: 7
+#| fig-height: 2.8
+#| fig-pos: "H"
+check_data <- data.frame(fitted = fitted(model), resid = residuals(model))
+
+p_resid <- ggplot(check_data, aes(x = fitted, y = resid)) +
+  geom_point(alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(title = "(a)", x = "Fitted log10(CO2 per person)", y = "Residual")
+
+p_qq <- ggplot(check_data, aes(sample = resid)) +
+  stat_qq(alpha = 0.7) +
+  stat_qq_line() +
+  labs(title = "(b)", x = "Theoretical quantiles", y = "Sample quantiles")
+
+p_resid + p_qq
+```
+
+**Model suitability.** The residuals in Figure 2(a) scatter evenly around zero with no clear curve or funnel shape, and the Q-Q plot in Figure 2(b) is close to a straight line, so the linear model with logged variables is reasonable. The model explains `r round(100 * model_sum$r.squared)`% of the variation in log CO2 per person (R² = `r round(model_sum$r.squared, 2)`).
+
+**Interpretation.** Holding GDP per person fixed, a country with a renewable share 10 percentage points higher is estimated to emit about `r round(abs(pct_10))`% less CO2 per person (95% CI: `r round(abs(pct_10_ci[2]))`% to `r round(abs(pct_10_ci[1]))`% less; p = `r signif(coefs["renewables_share_energy", "Pr(>|t|)"], 2)`). Holding the renewable share fixed, doubling GDP per person is associated with about `r round(pct_gdp_dbl)`% more CO2 per person.
+
+## Conclusion
+
+Yes. Among the `r nrow(analysis)` countries with complete data in `r study_year`, countries that get a larger share of their energy from renewables emit less CO2 per person once wealth is taken into account: about `r round(abs(pct_10))`% less for every 10 extra percentage points of renewables. On its own the renewable share is only a weak predictor, because richer countries emit much more and wealth hides part of the renewable effect; after controlling for GDP per person the relationship becomes clear and statistically significant.
+
+**Limitations.** (1) The data are observational and from a single year, so the result shows an association, not that adding renewables *caused* lower emissions. (2) Only `r nrow(analysis)` of `r nrow(joined)` joined countries had a renewable share, and these are mostly larger, middle- and high-income energy users; most low-income countries are missing, so the result may not apply to them. (3) GDP is only available up to `r study_year`, so more recent years could not be studied. (4) Other factors not in the model, such as nuclear power, fossil-fuel production, climate and industry structure, also affect emissions; for example, the oil and gas producers in the data have very high emissions for their income. (5) About `r round(100 * (1 - model_sum$r.squared))`% of the variation is unexplained, so predictions for individual countries are uncertain.
+
+## References
+
+- Our World in Data. *Data on CO2 and Greenhouse Gas Emissions* (`owid-co2-data.csv`, legacy release, last updated 10 November 2026). <https://github.com/owid/co2-data>. Accessed 17 December 2026. Underlying sources: Global Carbon Budget (2026); Bolt and van Zanden, Maddison Project Database 2023.
+- Our World in Data. *Data on Energy* (`owid-energy-data.csv`, legacy release, last updated 27 April 2026). <https://github.com/owid/energy-data>. Accessed 17 December 2026. Underlying source: Energy Institute, *Statistical Review of World Energy* (2025).
