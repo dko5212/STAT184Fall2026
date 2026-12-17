@@ -43,7 +43,7 @@ Two real datasets were used (both accessed 17 December 2026; raw files are in th
 1. **Data on CO2 and Greenhouse Gas Emissions**, published by Our World in Data (OWID), <https://github.com/owid/co2-data> (file `owid-co2-data.csv`, legacy release last updated 10 November 2026). It covers `r min(co2_raw$year)`–`r max(co2_raw$year)` and has `r nrow(co2_raw)` rows and `r ncol(co2_raw)` columns. CO2 figures come from the Global Carbon Budget (2026), and GDP from the Maddison Project Database 2023 (Bolt and van Zanden).
 2. **Data on Energy**, published by Our World in Data, <https://github.com/owid/energy-data> (file `owid-energy-data.csv`, legacy release last updated 27 April 2026). It covers `r min(energy_raw$year)`–`r max(energy_raw$year)` and has `r nrow(energy_raw)` rows and `r ncol(energy_raw)` columns. Energy-mix figures come from the Energy Institute *Statistical Review of World Energy* (2025).
 
-In both files **one row is one country (or region) in one year**. Table 1 lists the variables used.
+In both files **one row is one country (or region) in one year**. Table 1 lists the variables used. Together the two files give, for the same countries and year, the outcome (CO2 per person), the main predictor (renewable share) and the control (GDP), so they can directly address the question once joined.
 
 ```{r}
 #| label: tbl-vars
